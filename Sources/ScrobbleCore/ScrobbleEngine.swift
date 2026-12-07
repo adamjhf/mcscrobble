@@ -110,11 +110,6 @@ public actor ScrobbleEngine {
         try saveNow()
     }
 
-    public func resolveHeld(_ ids: Set<UUID>, scrobble: Bool) throws {
-        state.resolveHeld(ids, scrobble: scrobble)
-        try saveNow()
-    }
-
     public func dismissGaps() throws {
         state.gaps = []
         try saveNow()

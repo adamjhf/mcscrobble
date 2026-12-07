@@ -7,8 +7,6 @@ public struct Play: Codable, Identifiable, Equatable, Sendable {
         case baseline
         /// Waiting to be sent to Last.fm.
         case pending
-        /// Needs the user's decision before it is sent.
-        case held
         case submitted
         /// Detected in dry-run mode; never sent.
         case dryRun
@@ -44,7 +42,7 @@ public struct Play: Codable, Identifiable, Equatable, Sendable {
         self.detail = detail
     }
 
-    /// Above this, the UI marks the time as uncertain and the play can be held for review.
+    /// Above this, the UI marks the time as uncertain.
     public static let uncertainThreshold: TimeInterval = 600
 
     public var isUncertain: Bool { uncertainty > Play.uncertainThreshold }
@@ -75,8 +73,6 @@ public struct HistoryGap: Codable, Identifiable, Equatable, Sendable {
 public struct ScrobblerSettings: Codable, Equatable, Sendable {
     public var isPaused = false
     public var isDryRun = false
-    /// Hold plays with uncertain times for review instead of scrobbling them with an estimate.
-    public var holdsUncertainPlays = false
 
     public init() {}
 }
@@ -112,7 +108,6 @@ public struct ScrobblerState: Codable, Equatable, Sendable {
     public struct Ingestion: Equatable, Sendable {
         public var kind: Reconciliation.Kind
         public var newPlays = 0
-        public var heldForReview = 0
     }
 
     /// Records the plays that `snapshot` (newest first) shows beyond the known history.
@@ -137,8 +132,9 @@ public struct ScrobblerState: Codable, Equatable, Sendable {
         }
         var ingestion = Ingestion(kind: reconciliation.kind)
 
-        // Entries that surfaced below known plays. Their place is known but not their time, so
-        // they are never scrobbled without review. Insert bottom-up to keep indices valid.
+        // Entries that surfaced below known plays: plays that reached Apple's history late. Their
+        // place is known but not their time, so it is estimated from their neighbours and marked
+        // uncertain. Insert bottom-up to keep indices valid.
         for insertion in reconciliation.insertions.reversed() {
             let track = snapshot[insertion.snapshotIndex]
             let index = min(insertion.historyIndex, plays.count)
@@ -150,9 +146,10 @@ public struct ScrobblerState: Codable, Equatable, Sendable {
                 let span = max(0, upper.timeIntervalSince(older.startedAt))
                 play.startedAt = older.startedAt.addingTimeInterval((span / 2).rounded(.down))
                 play.uncertainty = max(span / 2, Play.uncertainThreshold + 1)
-                play.status = .held
-                play.detail = "Appeared late in Apple Music's history"
-                ingestion.heldForReview += 1
+                let (status, detail) = initialStatus(for: track)
+                play.status = status
+                play.detail = detail ?? "Appeared late in Apple Music's history"
+                ingestion.newPlays += 1
             }
             plays.insert(play, at: index)
         }
@@ -169,22 +166,10 @@ public struct ScrobblerState: Codable, Equatable, Sendable {
                 id: makeID(), track: track, detectedAt: now,
                 startedAt: estimate.start, uncertainty: estimate.uncertainty, status: .pending
             )
-            if settings.isPaused {
-                play.status = .skipped
-                play.detail = "Scrobbling was paused"
-            } else if let duration = track.duration, duration <= ScrobblerState.minimumDuration {
-                play.status = .skipped
-                play.detail = "Shorter than 30 seconds"
-            } else if settings.isDryRun {
-                play.status = .dryRun
-            } else if play.isUncertain, settings.holdsUncertainPlays {
-                play.status = .held
-                play.detail = "Play time is uncertain"
-                ingestion.heldForReview += 1
-            }
+            (play.status, play.detail) = initialStatus(for: track)
             plays.insert(play, at: 0)
         }
-        ingestion.newPlays = newTracks.count
+        ingestion.newPlays += newTracks.count
 
         switch reconciliation.kind {
         case .aligned: break
@@ -197,6 +182,15 @@ public struct ScrobblerState: Codable, Equatable, Sendable {
             plays.removeLast(plays.count - ScrobblerState.playLimit)
         }
         return ingestion
+    }
+
+    /// The status of a newly detected play, with the reason when it will not be scrobbled.
+    private func initialStatus(for track: Track) -> (Play.Status, String?) {
+        if settings.isPaused { return (.skipped, "Scrobbling was paused") }
+        if let duration = track.duration, duration <= ScrobblerState.minimumDuration {
+            return (.skipped, "Shorter than 30 seconds")
+        }
+        return (settings.isDryRun ? .dryRun : .pending, nil)
     }
 
     private mutating func recordGap(_ kind: HistoryGap.Kind, from: Date, to: Date, makeID: () -> UUID) {
@@ -241,20 +235,6 @@ public struct ScrobblerState: Codable, Equatable, Sendable {
             }
         }
         return shouldWait
-    }
-
-    /// Sends held plays to the queue, or discards them.
-    public mutating func resolveHeld(_ ids: Set<UUID>, scrobble: Bool) {
-        for index in plays.indices where plays[index].status == .held && ids.contains(plays[index].id) {
-            if !scrobble {
-                plays[index].status = .skipped
-                plays[index].detail = "Discarded"
-            } else if settings.isDryRun {
-                plays[index].status = .dryRun
-            } else {
-                plays[index].status = .pending
-            }
-        }
     }
 
     public func plays(with status: Play.Status) -> [Play] {

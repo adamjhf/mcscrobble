@@ -80,26 +80,12 @@ import Testing
         var state = ScrobblerState.knowing("A B C")
         let now = start.addingTimeInterval(8 * 3600)
         let ingestion = state.ingest(snapshot: tracks("G F E D A B C"), now: now)
-        #expect(ingestion == .init(kind: .aligned, newPlays: 4, heldForReview: 0))
+        #expect(ingestion == .init(kind: .aligned, newPlays: 4))
         let recovered = state.nextBatch(now: now)
         #expect(recovered.map(\.track.title) == ["D", "E", "F", "G"])
         #expect(recovered.allSatisfy { $0.isUncertain && $0.startedAt > start && $0.startedAt < now })
         #expect(recovered.map(\.startedAt) == recovered.map(\.startedAt).sorted())
         #expect(state.gaps.isEmpty)
-    }
-
-    @Test func uncertainPlaysWaitForReviewWhenTheUserAsksForThat() {
-        var state = ScrobblerState.knowing("A B C")
-        state.settings.holdsUncertainPlays = true
-        let now = start.addingTimeInterval(8 * 3600)
-        #expect(state.ingest(snapshot: tracks("E D A B C"), now: now).heldForReview == 2)
-        #expect(state.nextBatch(now: now).isEmpty)
-
-        let held = state.plays(with: .held)
-        state.resolveHeld([held[0].id], scrobble: true)
-        state.resolveHeld([held[1].id], scrobble: false)
-        #expect(state.titles(.pending) == "E")
-        #expect(state.titles(.skipped) == "D")
     }
 
     @Test func outageLongerThanTheHistoryIsReportedAsAGap() {
@@ -122,7 +108,7 @@ import Testing
         now += 60
         // They come back.
         let ingestion = state.ingest(snapshot: tracks("X A B C D E"), now: now)
-        #expect(ingestion == .init(kind: .aligned, newPlays: 0, heldForReview: 0))
+        #expect(ingestion == .init(kind: .aligned, newPlays: 0))
         #expect(state.titles(.pending) == "X")
         #expect(state.titles == "X A B C D E")
     }
@@ -134,19 +120,29 @@ import Testing
         #expect(state == before)
     }
 
-    @Test func entryThatSurfacesBelowKnownPlaysIsHeldNotScrobbled() {
+    @Test func entryThatSurfacesBelowKnownPlaysIsOneUncertainPlay() {
         var state = ScrobblerState.knowing("A B C D")
         let now = start.addingTimeInterval(60)
-        // A minute is not enough to have played Z and then B and A again.
+        // A minute is not enough to have played Z and then B and A again: Z synced late.
         let ingestion = state.ingest(snapshot: tracks("A B Z C D"), now: now)
-        #expect(ingestion == .init(kind: .anomalous, newPlays: 0, heldForReview: 1))
+        #expect(ingestion == .init(kind: .anomalous, newPlays: 1))
         #expect(state.titles == "A B Z C D")
-        let held = state.plays(with: .held)
-        #expect(held.map(\.track.title) == ["Z"])
-        #expect(held[0].isUncertain)
-        // Its time is placed between its neighbours C and B.
-        #expect(held[0].startedAt > state.plays[3].startedAt && held[0].startedAt < state.plays[1].startedAt)
-        #expect(state.nextBatch(now: now).isEmpty)
+        let batch = state.nextBatch(now: now)
+        #expect(batch.map(\.track.title) == ["Z"])
+        #expect(batch[0].isUncertain)
+        // Its time is halfway between its neighbours C and B.
+        #expect(batch[0].startedAt == start.addingTimeInterval(-500))
+        // Seeing the same list again adds nothing.
+        #expect(state.ingest(snapshot: tracks("A B Z C D"), now: now.addingTimeInterval(60)).newPlays == 0)
+        #expect(state.titles(.pending) == "Z")
+    }
+
+    @Test func latePlayIsNotQueuedInDryRun() {
+        var state = ScrobblerState.knowing("A B C D")
+        state.settings.isDryRun = true
+        _ = state.ingest(snapshot: tracks("A B Z C D"), now: start.addingTimeInterval(60))
+        #expect(state.titles(.dryRun) == "Z")
+        #expect(state.nextBatch(now: start.addingTimeInterval(60)).isEmpty)
     }
 
     @Test func sameListAfterHoursIsReadAsReplays() {

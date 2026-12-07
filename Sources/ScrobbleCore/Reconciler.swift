@@ -53,7 +53,7 @@ public enum Reconciler {
         let aligned = Reconciliation(kind: .aligned, newCount: newCount, matched: matched)
         // Any entry that surfaces below known plays can also be read as that entry followed by
         // replays of everything above it. Believe the replays only if there was time for them;
-        // otherwise prefer the reading with fewer changes, which holds the entry for review.
+        // otherwise prefer the reading with fewer changes, which takes the entry as one late play.
         if newCount > 0, !fitsWindow(newCount) {
             let alternative = bestEffort(snapshot: snapshot, history: recent)
             if alternative.newCount + alternative.insertions.count < newCount { return alternative }

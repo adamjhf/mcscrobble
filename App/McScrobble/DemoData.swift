@@ -21,7 +21,7 @@ enum DemoData {
             play("Hoppípolla", "Sigur Rós", minutesAgo: 1, .pending),
             play("Weird Fishes / Arpeggi", "Radiohead", minutesAgo: 6, .submitted),
             play("Says", "Nils Frahm", minutesAgo: 14, .submitted),
-            play("Midnight City", "M83", minutesAgo: 200, .held, uncertainty: 5400, detail: "Appeared late in Apple Music's history"),
+            play("Midnight City", "M83", minutesAgo: 200, .submitted, uncertainty: 5400, detail: "Appeared late in Apple Music's history"),
             play("An Ending (Ascent)", "Brian Eno", minutesAgo: 320, .submitted, uncertainty: 10_800),
             play("Teardrop", "Massive Attack", minutesAgo: 324, .submitted, uncertainty: 10_800),
             play("Intro", "The xx", minutesAgo: 600, .skipped, detail: "Scrobbling was paused"),

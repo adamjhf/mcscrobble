@@ -42,13 +42,6 @@ struct SettingsView: View {
                 Text("Detect plays and show what would be scrobbled, but send nothing to Last.fm. Plays detected during a dry run are never sent later.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Toggle(
-                    "Hold plays with uncertain times for review",
-                    isOn: Binding(get: { model.state.settings.holdsUncertainPlays }, set: model.setHoldsUncertainPlays)
-                )
-                Text("Plays found after McScrobble was not running have estimated times. When off, they are scrobbled with the estimate and marked ≈.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
                 Toggle("Open at login", isOn: Binding(get: { model.launchesAtLogin }, set: model.setLaunchesAtLogin))
             } header: {
                 Text("Scrobbling")

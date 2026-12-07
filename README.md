@@ -13,7 +13,7 @@ These limits come from Apple's API, not from this app:
 - **No play times.** `GET /v1/me/recent/played/tracks` lists tracks, newest first, without
   timestamps. Every scrobble time is an estimate. While the app runs, the estimate is within
   about half a poll interval. After downtime it can be off by up to half the downtime; such
-  plays are marked `≈` with their margin, and can be held for review instead of sent.
+  plays are marked `≈` with their margin.
 - **Repeats are partly invisible.** By current reports Apple lists a track once and moves it to
   the top when replayed. Replaying a track after others is detected. Looping the newest track
   is not, unless Apple lists it twice.
@@ -22,7 +22,8 @@ These limits come from Apple's API, not from this app:
   that is played while the app is down, the plays in between are gone; the app says so.
 - **The list is unreliable.** In August and September 2026 library songs vanished from it and
   came back. The app requests `types=songs,library-songs`, never treats a vanished entry as
-  new when it returns, and holds entries that surface below known plays for review.
+  new when it returns, and scrobbles an entry that surfaces below known plays once, with a
+  time estimated from its neighbours.
 - **No richer native source.** `MusicRecentlyPlayedRequest` uses the same backend. Library
   `lastPlayedDate` covers library tracks only and syncs between devices in batches hours or
   days late, so it is not used. Local player notifications cover only this Mac.

@@ -145,14 +145,6 @@ final class AppModel {
 
     func setPaused(_ paused: Bool) { update { $0.isPaused = paused } }
     func setDryRun(_ dryRun: Bool) { update { $0.isDryRun = dryRun } }
-    func setHoldsUncertainPlays(_ holds: Bool) { update { $0.holdsUncertainPlays = holds } }
-
-    func resolveHeld(_ plays: [Play], scrobble: Bool) {
-        let ids = Set(plays.map(\.id))
-        state.resolveHeld(ids, scrobble: scrobble)
-        perform { try await $0.resolveHeld(ids, scrobble: scrobble) }
-        if scrobble { sync() }
-    }
 
     func dismissGaps() {
         state.gaps = []

@@ -5,12 +5,9 @@ import SwiftUI
 struct MenuView: View {
     let model: AppModel
 
-    private static let heldLimit = 6
-
-    private var held: [Play] { model.state.plays(with: .held) }
     private var waiting: Int { model.state.plays(with: .pending).count }
     private var recent: [Play] {
-        Array(model.state.plays.lazy.filter { $0.status != .baseline && $0.status != .held }.prefix(10))
+        Array(model.state.plays.lazy.filter { $0.status != .baseline }.prefix(10))
     }
 
     var body: some View {
@@ -29,7 +26,6 @@ struct MenuView: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: 12) {
             notices
-            if !held.isEmpty { reviewSection }
             recentSection
         }
         .padding(12)
@@ -127,46 +123,13 @@ struct MenuView: View {
         case .lostPlays:
             "Plays between \(period) may be missing: Apple Music's history no longer reached back to the last play McScrobble knew."
         case .inconsistentHistory:
-            "Apple Music's history changed unexpectedly between \(period). Plays that could not be placed are under Needs Review."
+            "Apple Music's history changed unexpectedly between \(period). Plays may be missing or have estimated times."
         }
         if model.state.gaps.count > 1 { text += " \(model.state.gaps.count - 1) earlier gaps are not shown." }
         return text
     }
 
     // MARK: Sections
-
-    private var reviewSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                SectionTitle("Needs Review")
-                Spacer()
-                Button("Scrobble All") { model.resolveHeld(held, scrobble: true) }
-                Button("Discard All") { model.resolveHeld(held, scrobble: false) }
-            }
-            .controlSize(.small)
-            ForEach(held.prefix(MenuView.heldLimit)) { play in
-                PlayRow(play: play) {
-                    Button {
-                        model.resolveHeld([play], scrobble: true)
-                    } label: {
-                        Image(systemName: "checkmark")
-                    }
-                    .help("Scrobble with the estimated time")
-                    Button {
-                        model.resolveHeld([play], scrobble: false)
-                    } label: {
-                        Image(systemName: "xmark")
-                    }
-                    .help("Discard")
-                }
-            }
-            if held.count > MenuView.heldLimit {
-                Text("and \(held.count - MenuView.heldLimit) more")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-    }
 
     private var recentSection: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -178,7 +141,7 @@ struct MenuView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             ForEach(recent) { play in
-                PlayRow(play: play) { EmptyView() }
+                PlayRow(play: play)
             }
         }
     }
@@ -241,9 +204,8 @@ extension Notice where Actions == EmptyView {
     }
 }
 
-private struct PlayRow<Accessory: View>: View {
+private struct PlayRow: View {
     let play: Play
-    @ViewBuilder var accessory: Accessory
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -269,7 +231,6 @@ private struct PlayRow<Accessory: View>: View {
             .font(.caption)
             .foregroundStyle(.secondary)
             .help(play.isUncertain ? "Apple Music does not say when this was played. The time is an estimate." : "")
-            accessory.buttonStyle(.borderless)
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(play.track.title), \(play.track.artist), \(statusText), \(play.isUncertain ? "about " : "")\(time)")
@@ -293,7 +254,6 @@ private struct PlayRow<Accessory: View>: View {
         switch play.status {
         case .submitted: "checkmark.circle.fill"
         case .pending: "clock"
-        case .held: "questionmark.circle"
         case .dryRun: "eye"
         case .ignored: "nosign"
         case .failed: "xmark.circle.fill"
@@ -304,7 +264,6 @@ private struct PlayRow<Accessory: View>: View {
     private var tint: Color {
         switch play.status {
         case .submitted: .green
-        case .held: .orange
         case .failed: .red
         default: .secondary
         }
@@ -314,7 +273,6 @@ private struct PlayRow<Accessory: View>: View {
         switch play.status {
         case .submitted: "Scrobbled"
         case .pending: "Waiting to be sent"
-        case .held: "Needs review"
         case .dryRun: "Dry run: not sent"
         case .ignored: "Ignored by Last.fm"
         case .failed: "Failed"
