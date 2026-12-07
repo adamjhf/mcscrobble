@@ -24,6 +24,8 @@ final class AppModel {
     private(set) var storageError: String?
     private(set) var launchesAtLogin = false
 
+    /// Demo mode shows sample data and must not read, send, or change anything.
+    private let isDemo = ProcessInfo.processInfo.environment["MCSCROBBLE_DEMO"] != nil
     private var engine: ScrobbleEngine?
     private var polling: Task<Void, Never>?
     private var wakeObserver: (any NSObjectProtocol)?
@@ -33,7 +35,7 @@ final class AppModel {
     static let pollInterval: Duration = .seconds(60)
 
     init() {
-        if ProcessInfo.processInfo.environment["MCSCROBBLE_DEMO"] != nil {
+        if isDemo {
             loadDemo()
         } else {
             start()
@@ -160,6 +162,7 @@ final class AppModel {
     // MARK: Apple Music
 
     func requestAppleMusicAccess() {
+        guard !isDemo else { return }
         Task {
             appleMusicAccess = await MusicAuthorization.request()
             if appleMusicAccess == .denied {
@@ -242,6 +245,7 @@ final class AppModel {
     // MARK: Login item
 
     func setLaunchesAtLogin(_ enabled: Bool) {
+        guard !isDemo else { return }
         do {
             if enabled {
                 try SMAppService.mainApp.register()

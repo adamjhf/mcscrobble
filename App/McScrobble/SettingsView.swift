@@ -19,8 +19,8 @@ struct SettingsView: View {
             }
 
             Section {
-                TextField("API key", text: $apiKey)
-                SecureField("Shared secret", text: $sharedSecret)
+                TextField("API key", text: $apiKey, prompt: Text("Required"))
+                SecureField("Shared secret", text: $sharedSecret, prompt: Text("Required"))
                 LabeledContent("Account") {
                     HStack {
                         accountStatus
@@ -31,6 +31,10 @@ struct SettingsView: View {
                 Text("Last.fm")
             } footer: {
                 Text("The key, secret and session are stored in your keychain. To test without touching your real profile, sign in with a separate Last.fm account, or turn on Dry Run.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
 
             Section {

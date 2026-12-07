@@ -11,5 +11,9 @@
   repository there instead of working from another project's directory.
 - A runner thread does not see the orb's files. Push the work first, or have the runner thread
   fetch it with `download_thread_changes`, and say in the brief which one applies.
+- The repository is https://github.com/adamjhf/mcscrobble, cloned on `mini-amp-app` at
+  `/Users/adam/Projects/mcscrobble`.
+- Window screenshots on the runner need its screen unlocked; when it is locked the menu bar
+  window cannot be opened or captured.
 - The runner is Adam's own Mac. Run the app there only with `MCSCROBBLE_DEMO` unless he asks
   otherwise, capture only the app's own windows, and leave his Keychain and accounts alone.
