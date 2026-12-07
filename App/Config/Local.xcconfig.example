@@ -1,0 +1,6 @@
+// Copy to Local.xcconfig and fill in. Local.xcconfig is not committed.
+//
+// MusicKit only issues tokens to an app whose bundle ID is registered as an App ID with the
+// MusicKit app service enabled, signed by the team that owns that App ID.
+DEVELOPMENT_TEAM = ABCDE12345
+PRODUCT_BUNDLE_IDENTIFIER = com.yourname.McScrobble

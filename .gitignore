@@ -1,0 +1,9 @@
+.build/
+.swiftpm/
+.amp/portals/*
+.amp/in/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+.DS_Store
+App/Config/Local.xcconfig

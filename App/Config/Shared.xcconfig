@@ -1,0 +1,6 @@
+// Build settings shared by all configurations.
+// Put your own team and bundle ID in Local.xcconfig (untracked); see Local.xcconfig.example.
+PRODUCT_BUNDLE_IDENTIFIER = com.example.McScrobble
+DEVELOPMENT_TEAM =
+
+#include? "Local.xcconfig"

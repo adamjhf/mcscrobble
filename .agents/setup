@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Prepares an Amp orb (Linux) to build and test the ScrobbleCore Swift package.
+# The toolchain comes from the Nix flake. Amp-specific guidance is in .agents/orb-guidance.md.
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+step() { printf '\n==> %s (t+%ss)\n' "$1" "$SECONDS"; }
+
+step "Nix"
+export PATH="$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$PATH"
+if ! command -v nix >/dev/null; then
+  echo "nix is not installed in this orb; install it in the project pre-setup script" >&2
+  exit 1
+fi
+nix --version
+
+step "Dev shell (Swift toolchain from flake.lock)"
+nix --extra-experimental-features 'nix-command flakes' develop -c swift --version
+
+step "Build ScrobbleCore and its tests"
+nix --extra-experimental-features 'nix-command flakes' develop -c swift build --build-tests
+
+step "Orb guidance"
+# Amp reads ~/.config/amp/AGENTS.md in every orb thread. Guidance that only applies to Amp
+# (runners, satellites) lives there and not in the repository's AGENTS.md.
+guidance="$HOME/.config/amp/AGENTS.md"
+begin="<!-- McScrobble orb guidance: begin -->"
+end="<!-- McScrobble orb guidance: end -->"
+mkdir -p "$(dirname "$guidance")"
+touch "$guidance"
+kept="$(awk -v b="$begin" -v e="$end" '$0 == b { skip = 1 } !skip { print } $0 == e { skip = 0 }' "$guidance")"
+{
+  [[ -z "$kept" ]] || printf '%s\n\n' "$kept"
+  printf '%s\n' "$begin"
+  cat .agents/orb-guidance.md
+  printf '%s\n' "$end"
+} > "$guidance.new"
+mv "$guidance.new" "$guidance"
+echo "installed .agents/orb-guidance.md into $guidance"
+
+step "Done"
