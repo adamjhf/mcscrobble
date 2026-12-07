@@ -11,7 +11,7 @@ import FoundationNetworking
     private func play(_ artist: String, _ title: String, at offset: Int, album: String? = nil, duration: TimeInterval? = nil) -> Play {
         Play(
             id: UUID(), track: Track(id: title, title: title, artist: artist, album: album, duration: duration),
-            detectedAt: start, startedAt: start.addingTimeInterval(TimeInterval(offset)), uncertainty: 0, status: .pending
+            detectedAt: start, startedAt: start.addingTimeInterval(TimeInterval(offset)), status: .pending
         )
     }
 

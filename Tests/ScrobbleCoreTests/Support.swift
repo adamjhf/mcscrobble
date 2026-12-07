@@ -22,7 +22,7 @@ extension ScrobblerState {
         state.plays = known.enumerated().map { index, track in
             Play(
                 id: UUID(), track: track, detectedAt: start,
-                startedAt: start.addingTimeInterval(-200 * Double(index + 1)), uncertainty: 30, status: .submitted
+                startedAt: start.addingTimeInterval(-200 * Double(index + 1)), status: .submitted
             )
         }
         state.lastSnapshotAt = start

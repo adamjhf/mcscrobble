@@ -12,8 +12,7 @@ These limits come from Apple's API, not from this app:
 
 - **No play times.** `GET /v1/me/recent/played/tracks` lists tracks, newest first, without
   timestamps. Every scrobble time is an estimate. While the app runs, the estimate is within
-  about half a poll interval. After downtime it can be off by up to half the downtime; such
-  plays are marked `≈` with their margin.
+  about half a poll interval. After downtime it can be off by up to half the downtime.
 - **Repeats are partly invisible.** By current reports Apple lists a track once and moves it to
   the top when replayed. Replaying a track after others is detected. Looping the newest track
   is not, unless Apple lists it twice.
@@ -35,8 +34,10 @@ These limits come from Apple's API, not from this app:
   an app signed by your team.
 - **Detection by position.** Every detected play is stored, newest first. A new snapshot is
   aligned against that list; what sits above the known plays is new.
-- **First run scrobbles nothing.** The existing history becomes the baseline, since its times
-  are unknown and another scrobbler may have sent it.
+- **First run starts from now.** Only plays made after setup are scrobbled. The menu then
+  offers, once, to also scrobble the plays the history already listed, back to a time you
+  choose. Their times are estimated by taking them as played back to back until setup, so
+  they are only right for an unbroken listening session.
 - **No duplicates.** A play is saved before it is sent and keeps its timestamp across retries
   and restarts. Last.fm does not reliably deduplicate, so the app does.
 - **Outages.** Apple down: nothing is lost, the next poll covers a longer window. Last.fm down:
@@ -45,8 +46,7 @@ These limits come from Apple's API, not from this app:
 - **Last.fm policy (December 2026).** Only `track.scrobble`, `auth.getToken` and
   `auth.getSession` are called; these stay free for existing API keys. Creating a new key needs
   Last.fm Pro once.
-- **Safe testing.** Dry run detects and shows plays but sends nothing, and never sends them
-  later. You can also sign in with a separate Last.fm account.
+- **Safe testing.** Sign in with a separate Last.fm account.
 - **State.** One JSON file in `~/Library/Application Support/McScrobble`. Secrets are in the
   Keychain.
 

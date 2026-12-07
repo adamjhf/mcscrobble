@@ -25,6 +25,21 @@ import Testing
         clock.advance(seconds)
     }
 
+    @Test func earlierPlaysAreSentOnlyWhenAskedFor() async throws {
+        let engine = try await engine(knowing: "A B C")
+        #expect(submitter.batches.isEmpty)
+
+        // 200-second tracks: A and B are taken to have started within 400 seconds of the first run.
+        let report = await engine.scrobbleEarlierPlays(since: clock.now.addingTimeInterval(-400))
+        #expect(report == .init(newPlays: 2, submitted: 2))
+        #expect(submitter.titles == ["B", "A"])
+
+        // The offer is taken once, also across restarts.
+        #expect(await engine.scrobbleEarlierPlays(since: .distantPast) == .init())
+        #expect(await (try makeEngine()).scrobbleEarlierPlays(since: .distantPast) == .init())
+        #expect(submitter.titles == ["B", "A"])
+    }
+
     @Test func detectedPlayIsScrobbledOnceAcrossRestarts() async throws {
         let engine = try await engine(knowing: "A B C")
         #expect(submitter.batches.isEmpty)
@@ -99,11 +114,11 @@ import Testing
         #expect(report.historyError != nil)
         #expect(report.newPlays == 0)
 
-        // B is found once Apple answers again, with the longer window as its uncertainty.
+        // B is found once Apple answers again, placed in the middle of the longer window.
         source.setFailing(false)
         clock.advance(3600)
         #expect(await engine.sync().submitted == 1)
-        #expect(submitter.batches[0][0].uncertainty == 1830)
+        #expect(submitter.batches[0][0].startedAt == clock.now.addingTimeInterval(-1830))
     }
 
     @Test func pollReadsOnePageUnlessTheKnownHistoryIsFurtherDown() async throws {
@@ -147,30 +162,16 @@ import Testing
         play("B", before: "A")
         _ = await engine.sync() // B stays pending
 
-        var settings = ScrobblerSettings()
-        settings.isPaused = true
-        try await engine.setSettings(settings)
+        try await engine.setPaused(true)
         play("C", before: "B A")
         _ = await engine.sync(force: true)
         #expect(submitter.batches.count == 1)
 
-        settings.isPaused = false
-        try await engine.setSettings(settings)
+        try await engine.setPaused(false)
         clock.advance(60)
         #expect(await engine.sync(force: true).submitted == 1)
         #expect(submitter.batches.last?.map(\.track.title) == ["B"])
         #expect(await engine.state.titles(.skipped) == "C")
-    }
-
-    @Test func dryRunNeverContactsLastFM() async throws {
-        let engine = try await engine(knowing: "A")
-        var settings = ScrobblerSettings()
-        settings.isDryRun = true
-        try await engine.setSettings(settings)
-        play("B", before: "A")
-        #expect(await engine.sync() == .init(newPlays: 1))
-        #expect(submitter.batches.isEmpty)
-        #expect(await engine.state.titles(.dryRun) == "B")
     }
 
     @Test func stateSurvivesOnDiskAndUnreadableFilesAreSetAside() async throws {
@@ -180,11 +181,11 @@ import Testing
         #expect(try file.load() == nil)
 
         var state = ScrobblerState.knowing("A B")
-        state.settings.isDryRun = true
+        state.isPaused = true
         try file.save(state)
         let loaded = try #require(try file.load())
         #expect(loaded.titles == "A B")
-        #expect(loaded.settings.isDryRun)
+        #expect(loaded.isPaused)
         #expect(loaded.plays[0].startedAt == state.plays[0].startedAt)
 
         try Data("not json".utf8).write(to: file.url)

@@ -30,7 +30,7 @@ struct SettingsView: View {
             } header: {
                 Text("Last.fm")
             } footer: {
-                Text("The key, secret and session are stored in your keychain. To test without touching your real profile, sign in with a separate Last.fm account, or turn on Dry Run.")
+                Text("The key, secret and session are stored in your keychain. To test without touching your real profile, sign in with a separate Last.fm account.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.leading)
@@ -38,13 +38,7 @@ struct SettingsView: View {
             }
 
             Section {
-                Toggle("Dry run", isOn: Binding(get: { model.state.settings.isDryRun }, set: model.setDryRun))
-                Text("Detect plays and show what would be scrobbled, but send nothing to Last.fm. Plays detected during a dry run are never sent later.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
                 Toggle("Open at login", isOn: Binding(get: { model.launchesAtLogin }, set: model.setLaunchesAtLogin))
-            } header: {
-                Text("Scrobbling")
             }
         }
         .formStyle(.grouped)

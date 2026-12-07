@@ -105,8 +105,8 @@ public actor ScrobbleEngine {
         submitNotBefore = nil
     }
 
-    public func setSettings(_ settings: ScrobblerSettings) throws {
-        state.settings = settings
+    public func setPaused(_ paused: Bool) throws {
+        state.isPaused = paused
         try saveNow()
     }
 
@@ -118,6 +118,16 @@ public actor ScrobbleEngine {
     private func saveNow() throws {
         try store.save(state)
         persisted = state
+    }
+
+    /// Queues the first-run plays estimated to have started since `cutoff` and sends them;
+    /// nil declines the offer. See `ScrobblerState.scrobbleEarlierPlays`.
+    public func scrobbleEarlierPlays(since cutoff: Date?) async -> SyncReport {
+        var report = SyncReport()
+        report.newPlays = state.scrobbleEarlierPlays(since: cutoff, now: now())
+        save(into: &report)
+        await submitPending(force: true, into: &report)
+        return report
     }
 
     /// One poll: read the history, record new plays, send what is pending.
@@ -170,7 +180,7 @@ public actor ScrobbleEngine {
     }
 
     private func submitPending(force: Bool, into report: inout SyncReport) async {
-        guard let submitter, !state.settings.isPaused else { return }
+        guard let submitter, !state.isPaused else { return }
         if !force, let submitNotBefore, now() < submitNotBefore { return }
 
         while true {

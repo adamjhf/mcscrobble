@@ -48,7 +48,7 @@ final class AppModel {
 
     var needsLastFMSignIn: Bool {
         if case .signedIn = lastFM { return false }
-        return !state.settings.isDryRun
+        return true
     }
 
     var hasProblem: Bool {
@@ -57,7 +57,7 @@ final class AppModel {
 
     var menuBarSymbol: String {
         if hasProblem { return "exclamationmark.triangle" }
-        if state.settings.isPaused { return "pause.circle" }
+        if state.isPaused { return "pause.circle" }
         return "music.note"
     }
 
@@ -106,9 +106,19 @@ final class AppModel {
     }
 
     private func poll(force: Bool) async {
+        await run { await $0.sync(force: force) }
+    }
+
+    /// Scrobbles the plays that were in Apple Music's history on first run and are estimated
+    /// to have started since `since`; nil declines the offer.
+    func scrobbleEarlierPlays(since: Date?) {
+        Task { await run { await $0.scrobbleEarlierPlays(since: since) } }
+    }
+
+    private func run(_ work: @Sendable (ScrobbleEngine) async -> ScrobbleEngine.SyncReport) async {
         guard let engine, !isSyncing, appleMusicAccess == .authorized else { return }
         isSyncing = true
-        let report = await engine.sync(force: force)
+        let report = await work(engine)
         state = await engine.state
         historyError = report.historyError
         submitError = report.submitError
@@ -121,13 +131,6 @@ final class AppModel {
             await engine.setSubmitter(nil)
         }
         isSyncing = false
-    }
-
-    private func update(_ change: (inout ScrobblerSettings) -> Void) {
-        var settings = state.settings
-        change(&settings)
-        state.settings = settings
-        perform { [settings] in try await $0.setSettings(settings) }
     }
 
     /// Runs an engine action and shows its result.
@@ -143,8 +146,10 @@ final class AppModel {
         }
     }
 
-    func setPaused(_ paused: Bool) { update { $0.isPaused = paused } }
-    func setDryRun(_ dryRun: Bool) { update { $0.isDryRun = dryRun } }
+    func setPaused(_ paused: Bool) {
+        state.isPaused = paused
+        perform { try await $0.setPaused(paused) }
+    }
 
     func dismissGaps() {
         state.gaps = []
@@ -258,11 +263,18 @@ final class AppModel {
         appleMusicAccess = .authorized
         lastFM = .signedIn(username: "adam-test")
         lastChecked = Date().addingTimeInterval(-20)
-        if ProcessInfo.processInfo.environment["MCSCROBBLE_DEMO"] == "setup" {
+        switch ProcessInfo.processInfo.environment["MCSCROBBLE_DEMO"] {
+        case "setup":
             state = ScrobblerState()
             appleMusicAccess = .notDetermined
             lastFM = .missingAPIKey
             lastChecked = nil
+        case "start":
+            state = ScrobblerState()
+            state.lastSnapshotAt = Date()
+            state.offersEarlierPlays = true
+        default:
+            break
         }
     }
 }

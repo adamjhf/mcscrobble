@@ -11,6 +11,46 @@ import Testing
         #expect(state.nextBatch(now: start).isEmpty)
     }
 
+    @Test func earlierPlaysCanBeScrobbledBackToAChosenTime() {
+        var state = ScrobblerState()
+        // 200 seconds each, taken as played back to back until the first run: A started 200
+        // seconds before it, B 400, C 600, D 800.
+        _ = state.ingest(snapshot: tracks("A B C D"), now: start)
+        #expect(state.offersEarlierPlays)
+        // A play made before the user decides.
+        _ = state.ingest(snapshot: tracks("E A B C D"), now: start.addingTimeInterval(60))
+
+        let now = start.addingTimeInterval(3600)
+        #expect(state.scrobbleEarlierPlays(since: start.addingTimeInterval(-600), now: now) == 3)
+        #expect(state.titles(.baseline) == "D")
+        let batch = state.nextBatch(now: now)
+        #expect(batch.map(\.track.title) == ["C", "B", "A", "E"])
+        #expect(batch.map { $0.startedAt.timeIntervalSince(start) } == [-600, -400, -200, 30])
+
+        // The offer is taken once, and later polls treat all of them as known.
+        #expect(!state.offersEarlierPlays)
+        #expect(state.scrobbleEarlierPlays(since: .distantPast, now: now) == 0)
+        #expect(state.ingest(snapshot: tracks("E A B C D"), now: now).newPlays == 0)
+    }
+
+    @Test func decliningEarlierPlaysScrobblesNone() {
+        var state = ScrobblerState()
+        _ = state.ingest(snapshot: tracks("A B C"), now: start)
+        #expect(state.scrobbleEarlierPlays(since: nil, now: start) == 0)
+        #expect(!state.offersEarlierPlays)
+        #expect(state.titles(.baseline) == "A B C")
+    }
+
+    @Test func earlierPlaysSkipShortTracksAndStopAtLastFMsAgeLimit() {
+        var state = ScrobblerState()
+        let days = (1...20).map { track("Day\($0)", duration: 86_400) }
+        _ = state.ingest(snapshot: [track("Jingle", duration: 20)] + days, now: start)
+        // The jingle is too short; the day-long tracks reach 13 days back after 12 of them.
+        #expect(state.scrobbleEarlierPlays(since: .distantPast, now: start) == 12)
+        #expect(state.titles(.skipped) == "Jingle")
+        #expect(state.plays(with: .baseline).count == 8)
+    }
+
     @Test func newPlaysAreQueuedOnceInPlayOrder() {
         var state = ScrobblerState.knowing("A B C")
         let now = start.addingTimeInterval(60)
@@ -25,7 +65,6 @@ import Testing
         #expect(batch.map(\.track.title) == ["D", "E"])
         #expect(batch[0].startedAt < batch[1].startedAt)
         #expect(batch[1].startedAt == now.addingTimeInterval(-30))
-        #expect(batch.allSatisfy { !$0.isUncertain })
     }
 
     /// Plays one random track per poll and checks that exactly the visible plays are detected.
@@ -76,14 +115,14 @@ import Testing
         #expect(state.plays(with: .pending).reversed().map(\.track.title) == expected)
     }
 
-    @Test func playsMadeDuringAnOutageAreRecoveredAndMarkedUncertain() {
+    @Test func playsMadeDuringAnOutageAreRecoveredInOrder() {
         var state = ScrobblerState.knowing("A B C")
         let now = start.addingTimeInterval(8 * 3600)
         let ingestion = state.ingest(snapshot: tracks("G F E D A B C"), now: now)
         #expect(ingestion == .init(kind: .aligned, newPlays: 4))
         let recovered = state.nextBatch(now: now)
         #expect(recovered.map(\.track.title) == ["D", "E", "F", "G"])
-        #expect(recovered.allSatisfy { $0.isUncertain && $0.startedAt > start && $0.startedAt < now })
+        #expect(recovered.allSatisfy { $0.startedAt > start && $0.startedAt < now })
         #expect(recovered.map(\.startedAt) == recovered.map(\.startedAt).sorted())
         #expect(state.gaps.isEmpty)
     }
@@ -94,7 +133,7 @@ import Testing
         let ingestion = state.ingest(snapshot: tracks("Z Y X"), now: now)
         #expect(ingestion.kind == .noOverlap)
         #expect(state.titles(.pending) == "Z Y X")
-        #expect(state.gaps.map(\.kind) == [.lostPlays])
+        #expect(state.gaps.count == 1)
         #expect(state.gaps[0].from == start)
         #expect(state.gaps[0].to == now)
     }
@@ -104,7 +143,7 @@ import Testing
         var now = start.addingTimeInterval(60)
         // B and D vanish (as library songs did in August 2026) while X is played.
         #expect(state.ingest(snapshot: tracks("X A C E"), now: now).newPlays == 1)
-        #expect(state.gaps.map(\.kind) == [.inconsistentHistory])
+        #expect(state.gaps.isEmpty)
         now += 60
         // They come back.
         let ingestion = state.ingest(snapshot: tracks("X A B C D E"), now: now)
@@ -120,7 +159,7 @@ import Testing
         #expect(state == before)
     }
 
-    @Test func entryThatSurfacesBelowKnownPlaysIsOneUncertainPlay() {
+    @Test func entryThatSurfacesBelowKnownPlaysIsOnePlayBetweenItsNeighbours() {
         var state = ScrobblerState.knowing("A B C D")
         let now = start.addingTimeInterval(60)
         // A minute is not enough to have played Z and then B and A again: Z synced late.
@@ -129,20 +168,11 @@ import Testing
         #expect(state.titles == "A B Z C D")
         let batch = state.nextBatch(now: now)
         #expect(batch.map(\.track.title) == ["Z"])
-        #expect(batch[0].isUncertain)
         // Its time is halfway between its neighbours C and B.
         #expect(batch[0].startedAt == start.addingTimeInterval(-500))
         // Seeing the same list again adds nothing.
         #expect(state.ingest(snapshot: tracks("A B Z C D"), now: now.addingTimeInterval(60)).newPlays == 0)
         #expect(state.titles(.pending) == "Z")
-    }
-
-    @Test func latePlayIsNotQueuedInDryRun() {
-        var state = ScrobblerState.knowing("A B C D")
-        state.settings.isDryRun = true
-        _ = state.ingest(snapshot: tracks("A B Z C D"), now: start.addingTimeInterval(60))
-        #expect(state.titles(.dryRun) == "Z")
-        #expect(state.nextBatch(now: start.addingTimeInterval(60)).isEmpty)
     }
 
     @Test func sameListAfterHoursIsReadAsReplays() {
@@ -151,21 +181,15 @@ import Testing
         #expect(state.plays(with: .pending).reversed().map(\.track.title) == ["Z", "B", "A"])
     }
 
-    @Test func pausedDryRunAndShortPlaysAreNeverQueued() {
+    @Test func pausedAndShortPlaysAreNeverQueued() {
         var paused = ScrobblerState.knowing("A")
-        paused.settings.isPaused = true
+        paused.isPaused = true
         _ = paused.ingest(snapshot: tracks("B A"), now: start.addingTimeInterval(60))
         #expect(paused.titles(.skipped) == "B")
         // Resuming does not bring the play back.
-        paused.settings.isPaused = false
+        paused.isPaused = false
         _ = paused.ingest(snapshot: tracks("B A"), now: start.addingTimeInterval(120))
         #expect(paused.nextBatch(now: start).isEmpty)
-
-        var dryRun = ScrobblerState.knowing("A")
-        dryRun.settings.isDryRun = true
-        _ = dryRun.ingest(snapshot: tracks("B A"), now: start.addingTimeInterval(60))
-        #expect(dryRun.titles(.dryRun) == "B")
-        #expect(dryRun.nextBatch(now: start).isEmpty)
 
         var short = ScrobblerState.knowing("A")
         _ = short.ingest(snapshot: [track("Jingle", duration: 30), track("A")], now: start.addingTimeInterval(60))

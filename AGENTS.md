@@ -35,13 +35,14 @@ app signed by the team that owns the App ID. For a real build, copy
 `CODE_SIGN_*` overrides.
 
 `MCSCROBBLE_DEMO=1` starts the app with sample data and no network or keychain access;
-`MCSCROBBLE_DEMO=setup` shows the first-run state. Use these for UI work and screenshots.
+`MCSCROBBLE_DEMO=setup` shows the state before setup and `MCSCROBBLE_DEMO=start` the offer to
+scrobble earlier plays. Use these for UI work and screenshots.
 
 ## Rules
 
 - No secrets in the repository. The Last.fm key, secret and session live in the Keychain; team
   and bundle ID live in the untracked `Local.xcconfig`.
-- Never run tests or the app against a real Last.fm account. Use dry run or the test account.
+- Never run tests or the app against a real Last.fm account. Use the test account.
 - Only the Last.fm methods `track.scrobble`, `track.updateNowPlaying`, `auth.getToken` and
   `auth.getSession` are free for existing API keys since December 2026. Do not call others.
 - Tests use Swift Testing and check behavior through `ScrobblerState` and `ScrobbleEngine` with

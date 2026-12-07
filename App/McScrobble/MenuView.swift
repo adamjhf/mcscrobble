@@ -41,11 +41,11 @@ struct MenuView: View {
             }
             Spacer()
             Button {
-                model.setPaused(!model.state.settings.isPaused)
+                model.setPaused(!model.state.isPaused)
             } label: {
-                Image(systemName: model.state.settings.isPaused ? "play.fill" : "pause.fill")
+                Image(systemName: model.state.isPaused ? "play.fill" : "pause.fill")
             }
-            .help(model.state.settings.isPaused ? "Resume scrobbling" : "Pause scrobbling")
+            .help(model.state.isPaused ? "Resume scrobbling" : "Pause scrobbling")
             Button {
                 model.sync()
             } label: {
@@ -60,16 +60,15 @@ struct MenuView: View {
 
     private var statusTitle: String {
         if model.needsAppleMusicAccess || model.needsLastFMSignIn { return "Setup needed" }
-        if model.state.settings.isPaused { return "Paused" }
+        if model.state.isPaused { return "Paused" }
         if model.historyError != nil { return "Can't read Apple Music" }
         if model.submitError != nil { return "Can't reach Last.fm" }
-        return model.state.settings.isDryRun ? "Dry run" : "Scrobbling"
+        return "Scrobbling"
     }
 
     private var statusDetail: String {
         var parts: [String] = []
         if case .signedIn(let username) = model.lastFM { parts.append(username) }
-        if model.state.settings.isDryRun, statusTitle != "Dry run" { parts.append("dry run") }
         if waiting > 0 { parts.append("\(waiting) waiting") }
         if model.isSyncing {
             parts.append("syncing…")
@@ -91,6 +90,9 @@ struct MenuView: View {
             Notice(symbol: "person.crop.circle.badge.exclamationmark", tint: .orange, text: lastFMNotice) {
                 SettingsButton(title: "Open Settings")
             }
+        }
+        if model.state.offersEarlierPlays {
+            EarlierPlaysOffer(model: model)
         }
         if let error = model.historyError {
             Notice(symbol: "exclamationmark.triangle", tint: .red, text: "Apple Music: \(error)")
@@ -118,13 +120,9 @@ struct MenuView: View {
 
     private var gapText: String {
         guard let gap = model.state.gaps.first else { return "" }
-        let period = "\(gap.from.formatted(date: .abbreviated, time: .shortened)) and \(gap.to.formatted(date: .abbreviated, time: .shortened))"
-        var text = switch gap.kind {
-        case .lostPlays:
-            "Plays between \(period) may be missing: Apple Music's history no longer reached back to the last play McScrobble knew."
-        case .inconsistentHistory:
-            "Apple Music's history changed unexpectedly between \(period). Plays may be missing or have estimated times."
-        }
+        let from = gap.from.formatted(date: .abbreviated, time: .shortened)
+        let to = gap.to.formatted(date: .abbreviated, time: .shortened)
+        var text = "Plays between \(from) and \(to) may be missing: Apple Music's history no longer reached back to the last play McScrobble knew."
         if model.state.gaps.count > 1 { text += " \(model.state.gaps.count - 1) earlier gaps are not shown." }
         return text
     }
@@ -178,6 +176,28 @@ private struct SettingsButton: View {
     }
 }
 
+/// Shown after the first run until answered. Apple Music's history already listed earlier
+/// plays then, without times.
+private struct EarlierPlaysOffer: View {
+    let model: AppModel
+    @State private var since = Date().addingTimeInterval(-86_400)
+
+    var body: some View {
+        Notice(
+            symbol: "clock.arrow.circlepath", tint: .accentColor,
+            text: "McScrobble scrobbles what you play from now on. You can also scrobble earlier plays. Apple Music does not record when they were played, so their times are estimated from track lengths."
+        ) {
+            DatePicker("Since", selection: $since, in: Date().addingTimeInterval(-13 * 86_400)...Date())
+                .datePickerStyle(.stepperField)
+            HStack {
+                Button("Scrobble Earlier Plays") { model.scrobbleEarlierPlays(since: since) }
+                Button("Dismiss") { model.scrobbleEarlierPlays(since: nil) }
+            }
+        }
+        .disabled(model.isSyncing)
+    }
+}
+
 private struct Notice<Actions: View>: View {
     let symbol: String
     let tint: Color
@@ -222,18 +242,13 @@ private struct PlayRow: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 4)
-            VStack(alignment: .trailing, spacing: 1) {
-                Text((play.isUncertain ? "≈ " : "") + time).monospacedDigit()
-                if play.isUncertain {
-                    Text("± \(margin)").foregroundStyle(.orange)
-                }
-            }
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .help(play.isUncertain ? "Apple Music does not say when this was played. The time is an estimate." : "")
+            Text(time)
+                .monospacedDigit()
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(play.track.title), \(play.track.artist), \(statusText), \(play.isUncertain ? "about " : "")\(time)")
+        .accessibilityLabel("\(play.track.title), \(play.track.artist), \(statusText), \(time)")
     }
 
     private var time: String {
@@ -246,15 +261,10 @@ private struct PlayRow: View {
         }
     }
 
-    private var margin: String {
-        Duration.seconds(play.uncertainty).formatted(.units(allowed: [.hours, .minutes], width: .narrow, maximumUnitCount: 1))
-    }
-
     private var symbol: String {
         switch play.status {
         case .submitted: "checkmark.circle.fill"
         case .pending: "clock"
-        case .dryRun: "eye"
         case .ignored: "nosign"
         case .failed: "xmark.circle.fill"
         case .skipped, .baseline: "minus.circle"
@@ -273,7 +283,6 @@ private struct PlayRow: View {
         switch play.status {
         case .submitted: "Scrobbled"
         case .pending: "Waiting to be sent"
-        case .dryRun: "Dry run: not sent"
         case .ignored: "Ignored by Last.fm"
         case .failed: "Failed"
         case .skipped, .baseline: "Not scrobbled"

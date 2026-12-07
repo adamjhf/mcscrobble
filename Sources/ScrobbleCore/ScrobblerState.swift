@@ -8,13 +8,11 @@ public struct Play: Codable, Identifiable, Equatable, Sendable {
         /// Waiting to be sent to Last.fm.
         case pending
         case submitted
-        /// Detected in dry-run mode; never sent.
-        case dryRun
         /// Last.fm filtered the artist or track.
         case ignored
         /// Cannot be scrobbled.
         case failed
-        /// Deliberately not scrobbled: paused, too short, or discarded by the user.
+        /// Deliberately not scrobbled: paused or too short.
         case skipped
     }
 
@@ -23,58 +21,33 @@ public struct Play: Codable, Identifiable, Equatable, Sendable {
     public var detectedAt: Date
     /// Estimated start of playback; the scrobble timestamp.
     public var startedAt: Date
-    /// Seconds by which `startedAt` may be off.
-    public var uncertainty: TimeInterval
     public var status: Status
     /// Why the play has its status, when that needs explaining.
     public var detail: String?
 
     public init(
-        id: UUID, track: Track, detectedAt: Date, startedAt: Date, uncertainty: TimeInterval,
-        status: Status, detail: String? = nil
+        id: UUID, track: Track, detectedAt: Date, startedAt: Date, status: Status, detail: String? = nil
     ) {
         self.id = id
         self.track = track
         self.detectedAt = detectedAt
         self.startedAt = startedAt
-        self.uncertainty = uncertainty
         self.status = status
         self.detail = detail
     }
-
-    /// Above this, the UI marks the time as uncertain.
-    public static let uncertainThreshold: TimeInterval = 600
-
-    public var isUncertain: Bool { uncertainty > Play.uncertainThreshold }
 }
 
-/// A period in which plays may have been lost or misplaced.
+/// A period whose plays are lost: when it ended, nothing in Apple's history was known any more.
 public struct HistoryGap: Codable, Identifiable, Equatable, Sendable {
-    public enum Kind: String, Codable, Sendable {
-        /// Nothing in the history was known any more: plays in between cannot be recovered.
-        case lostPlays
-        /// The history changed in a way new plays alone do not explain.
-        case inconsistentHistory
-    }
-
     public var id: UUID
-    public var kind: Kind
     public var from: Date
     public var to: Date
 
-    public init(id: UUID, kind: Kind, from: Date, to: Date) {
+    public init(id: UUID, from: Date, to: Date) {
         self.id = id
-        self.kind = kind
         self.from = from
         self.to = to
     }
-}
-
-public struct ScrobblerSettings: Codable, Equatable, Sendable {
-    public var isPaused = false
-    public var isDryRun = false
-
-    public init() {}
 }
 
 /// Everything that must survive a restart: the detected plays, which double as the known
@@ -86,7 +59,10 @@ public struct ScrobblerState: Codable, Equatable, Sendable {
     public var lastSnapshotAt: Date?
     /// Newest first.
     public var gaps: [HistoryGap] = []
-    public var settings = ScrobblerSettings()
+    /// Whether the plays that were in the history on first run can still be scrobbled.
+    public var offersEarlierPlays = false
+    /// While paused, new plays are recorded but not scrobbled, and nothing is sent.
+    public var isPaused = false
 
     static let playLimit = 1000
     static let gapLimit = 20
@@ -103,6 +79,25 @@ public struct ScrobblerState: Codable, Equatable, Sendable {
 
     public var historyKeys: [String] { plays.map(\.track.key) }
 
+    // MARK: Earlier plays
+
+    /// Queues the plays that were in the history on first run and are estimated to have
+    /// started since `cutoff`, and closes the offer; nil only closes it. Their times come from
+    /// `TimestampEstimator.backfill`. Returns the number of plays queued.
+    @discardableResult
+    public mutating func scrobbleEarlierPlays(since cutoff: Date?, now: Date) -> Int {
+        guard offersEarlierPlays else { return 0 }
+        offersEarlierPlays = false
+        guard let cutoff else { return 0 }
+        let earliest = max(cutoff, now.addingTimeInterval(-TimestampEstimator.maximumAge))
+        var queued = 0
+        for index in plays.indices where plays[index].status == .baseline && plays[index].startedAt >= earliest {
+            (plays[index].status, plays[index].detail) = initialStatus(for: plays[index].track)
+            if plays[index].status == .pending { queued += 1 }
+        }
+        return queued
+    }
+
     // MARK: Detecting plays
 
     public struct Ingestion: Equatable, Sendable {
@@ -115,12 +110,15 @@ public struct ScrobblerState: Codable, Equatable, Sendable {
         // Apple sometimes drops entries; an empty list never means the history was erased.
         guard !snapshot.isEmpty else { return Ingestion(kind: .aligned) }
         guard let windowStart = lastSnapshotAt else {
-            // First run: when these were played is unknown, and another scrobbler may already
-            // have sent them. Remember them so only later plays count as new.
-            plays = snapshot.map {
-                Play(id: makeID(), track: $0, detectedAt: now, startedAt: now, uncertainty: 0, status: .baseline)
+            // First run: scrobbling starts with what is played from now on. The plays already
+            // listed have no known times and another app may have scrobbled them, so they are
+            // only remembered, with estimated times in case the user asks for them.
+            let starts = TimestampEstimator.backfill(durations: snapshot.map(\.duration), now: now)
+            plays = zip(snapshot, starts).map { track, startedAt in
+                Play(id: makeID(), track: track, detectedAt: now, startedAt: startedAt, status: .baseline)
             }
             lastSnapshotAt = now
+            offersEarlierPlays = true
             return Ingestion(kind: .aligned)
         }
 
@@ -133,48 +131,45 @@ public struct ScrobblerState: Codable, Equatable, Sendable {
         var ingestion = Ingestion(kind: reconciliation.kind)
 
         // Entries that surfaced below known plays: plays that reached Apple's history late. Their
-        // place is known but not their time, so it is estimated from their neighbours and marked
-        // uncertain. Insert bottom-up to keep indices valid.
+        // place is known but not their time, so it is put halfway between their neighbours.
+        // Insert bottom-up to keep indices valid.
         for insertion in reconciliation.insertions.reversed() {
             let track = snapshot[insertion.snapshotIndex]
             let index = min(insertion.historyIndex, plays.count)
             let older = plays[index...].first { $0.status != .baseline }
             let newer = plays[..<index].last { $0.status != .baseline }
-            var play = Play(id: makeID(), track: track, detectedAt: now, startedAt: now, uncertainty: 0, status: .baseline)
+            // Among the first-run plays it stays one of them, just after the play below it.
+            let below = index < plays.count ? plays[index].startedAt.addingTimeInterval(1) : .distantPast
+            var play = Play(id: makeID(), track: track, detectedAt: now, startedAt: below, status: .baseline)
             if let older {
                 let upper = newer?.startedAt ?? now
                 let span = max(0, upper.timeIntervalSince(older.startedAt))
                 play.startedAt = older.startedAt.addingTimeInterval((span / 2).rounded(.down))
-                play.uncertainty = max(span / 2, Play.uncertainThreshold + 1)
-                let (status, detail) = initialStatus(for: track)
-                play.status = status
-                play.detail = detail ?? "Appeared late in Apple Music's history"
+                (play.status, play.detail) = initialStatus(for: track)
                 ingestion.newPlays += 1
             }
             plays.insert(play, at: index)
         }
 
         let newTracks = Array(snapshot[..<reconciliation.newCount].reversed()) // oldest first
-        let estimates = TimestampEstimator.estimate(
+        let starts = TimestampEstimator.estimate(
             durations: newTracks.map(\.duration),
             windowStart: windowStart,
             now: now,
             after: plays.first { $0.status != .baseline }?.startedAt
         )
-        for (track, estimate) in zip(newTracks, estimates) {
-            var play = Play(
-                id: makeID(), track: track, detectedAt: now,
-                startedAt: estimate.start, uncertainty: estimate.uncertainty, status: .pending
-            )
+        for (track, startedAt) in zip(newTracks, starts) {
+            var play = Play(id: makeID(), track: track, detectedAt: now, startedAt: startedAt, status: .pending)
             (play.status, play.detail) = initialStatus(for: track)
             plays.insert(play, at: 0)
         }
         ingestion.newPlays += newTracks.count
 
-        switch reconciliation.kind {
-        case .aligned: break
-        case .anomalous: recordGap(.inconsistentHistory, from: windowStart, to: now, makeID: makeID)
-        case .noOverlap: recordGap(.lostPlays, from: windowStart, to: now, makeID: makeID)
+        if reconciliation.kind == .noOverlap {
+            gaps.insert(HistoryGap(id: makeID(), from: windowStart, to: now), at: 0)
+            if gaps.count > ScrobblerState.gapLimit {
+                gaps.removeLast(gaps.count - ScrobblerState.gapLimit)
+            }
         }
 
         lastSnapshotAt = now
@@ -186,18 +181,11 @@ public struct ScrobblerState: Codable, Equatable, Sendable {
 
     /// The status of a newly detected play, with the reason when it will not be scrobbled.
     private func initialStatus(for track: Track) -> (Play.Status, String?) {
-        if settings.isPaused { return (.skipped, "Scrobbling was paused") }
+        if isPaused { return (.skipped, "Scrobbling was paused") }
         if let duration = track.duration, duration <= ScrobblerState.minimumDuration {
             return (.skipped, "Shorter than 30 seconds")
         }
-        return (settings.isDryRun ? .dryRun : .pending, nil)
-    }
-
-    private mutating func recordGap(_ kind: HistoryGap.Kind, from: Date, to: Date, makeID: () -> UUID) {
-        gaps.insert(HistoryGap(id: makeID(), kind: kind, from: from, to: to), at: 0)
-        if gaps.count > ScrobblerState.gapLimit {
-            gaps.removeLast(gaps.count - ScrobblerState.gapLimit)
-        }
+        return (.pending, nil)
     }
 
     // MARK: Scrobbling
